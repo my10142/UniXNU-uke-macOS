@@ -77,14 +77,20 @@ jobs:
       - name: Install build dependencies (LLVM, ninja, bison, flex, glslang, meson/mako/pyyaml, Rust rust-src)
         run: |
           set -x
+          packages=(bison flex glslang)
+          command -v llvm-objcopy >/dev/null 2>&1 || packages+=(llvm)
+          command -v ninja >/dev/null 2>&1 || packages+=(ninja)
           for attempt in 1 2 3; do
-            if brew install llvm ninja bison flex glslang; then break; fi
+            if brew install "${packages[@]}"; then break; fi
             brew update --quiet || true
             sleep $((attempt * 10))
           done
-          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
-          echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
-          echo "$(brew --prefix flex)/bin" >> "$GITHUB_PATH"
+          for formula in llvm bison flex; do
+            prefix="$(brew --prefix "$formula" 2>/dev/null || true)"
+            if [ -n "$prefix" ] && [ -d "$prefix/bin" ]; then
+              echo "$prefix/bin" >> "$GITHUB_PATH"
+            fi
+          done
           python3 -m venv .venv-nmv2
           .venv-nmv2/bin/pip install --quiet --upgrade pip meson mako pyyaml packaging setuptools
           echo "$PWD/.venv-nmv2/bin" >> "$GITHUB_PATH"
