@@ -15,7 +15,7 @@ on:
       uefi_ref:
         description: 'UEFI branch or commit'
         required: false
-        default: 'uke'
+        default: '1e5b0005e4ee55e4ebce77548ae5b4d9255a18db'
         type: string
       build_mode:
         description: 'EDK2 build target (DEBUG or RELEASE)'
@@ -31,7 +31,7 @@ on:
       uefi_ref:
         description: 'UEFI branch or commit'
         required: false
-        default: 'uke'
+        default: '1e5b0005e4ee55e4ebce77548ae5b4d9255a18db'
       build_mode:
         description: 'EDK2 build target'
         required: false
@@ -74,9 +74,94 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ inputs.uefi_repo || 'TongHuaQWQ/uefi-uke' }}
-          ref: ${{ inputs.uefi_ref || 'uke' }}
+          ref: ${{ inputs.uefi_ref || '1e5b0005e4ee55e4ebce77548ae5b4d9255a18db' }}
           submodules: recursive
           path: uefi-uke
+
+      - name: Map optional high RAM on 16 GiB uke (experimental)
+        working-directory: uefi-uke
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "1e5b0005e4ee55e4ebce77548ae5b4d9255a18db"
+          git apply - <<'UEFI_PATCH'
+          diff --git a/Platforms/Xiaomi/ukePkg/Drivers/UkeBootMemoryDxe/UkeBootMemoryDxe.c b/Platforms/Xiaomi/ukePkg/Drivers/UkeBootMemoryDxe/UkeBootMemoryDxe.c
+          index 3ea0141..b0d69e5 100644
+          --- a/Platforms/Xiaomi/ukePkg/Drivers/UkeBootMemoryDxe/UkeBootMemoryDxe.c
+          +++ b/Platforms/Xiaomi/ukePkg/Drivers/UkeBootMemoryDxe/UkeBootMemoryDxe.c
+          @@ -214,4 +214,5 @@ AddMemory (
+             UINTN                            Other;
+             UINT64                           Added;
+          +  UINT64                           HighAdded;
+             UINT64                           Base;
+             UINT64                           End;
+          @@ -342,5 +343,6 @@ AddMemory (
+             //
+             Added = 0;
+          -  for (Index = 0; (Index < HoleCount) && (Added < ADD_LIMIT); Index++) {
+          +  HighAdded = 0;
+          +  for (Index = 0; (Index < HoleCount); Index++) {
+               Pieces[0]  = Holes[Index];
+               PieceCount = 1;
+          @@ -349,12 +351,27 @@ AddMemory (
+               }
+ 
+          -    for (Other = 0; (Other < PieceCount) && (Added < ADD_LIMIT); Other++) {
+          +    for (Other = 0; (Other < PieceCount); Other++) {
+                 Base = ALIGN_VALUE (Pieces[Other].Base, SIZE_2MB);
+                 End  = Pieces[Other].End & ~((UINT64)SIZE_2MB - 1);
+          -      if ((End <= Base) || (End - Base < MIN_PIECE_SIZE) || (End > ADD_BELOW)) {
+          +      if ((End <= Base) || (End - Base < MIN_PIECE_SIZE)) {
+                   continue;
+                 }
+ 
+          -      End = MIN (End, Base + (ADD_LIMIT - Added));
+          +      if (End <= ADD_BELOW) {
+          +        if (Added >= ADD_LIMIT) {
+          +          continue;
+          +        }
+          +        End = MIN (End, Base + (ADD_LIMIT - Added));
+          +      } else {
+          +        // Only the optional SEC mappings. Reject missing or potentially truncated reservations.
+          +        if ((ReservedCount == 0) || (ReservedCount >= MAX_RANGES)) {
+          +          continue;
+          +        }
+          +        Base = MAX (Base, 0xA00000000ULL);
+          +        End  = MIN (End, 0xC00000000ULL);
+          +        if ((End <= Base) || (End - Base < MIN_PIECE_SIZE)) {
+          +          continue;
+          +        }
+          +      }
+ 
+                 //
+          @@ -372,5 +389,9 @@ AddMemory (
+                     gDS->RemoveMemorySpace (Base, End - Base);
+                   } else {
+          -          Added += End - Base;
+          +          if (End <= ADD_BELOW) {
+          +            Added += End - Base;
+          +          } else {
+          +            HighAdded += End - Base;
+          +          }
+                   }
+                 }
+          @@ -380,4 +401,5 @@ AddMemory (
+             }
+ 
+          +  DEBUG ((DEBUG_WARN , "UKEMEM: optional high RAM 0x%lx bytes\n", HighAdded));
+             DEBUG ((DEBUG_WARN , "UKEMEM: added 0x%lx bytes of system memory\n", Added));
+           }
+          diff --git a/Platforms/Xiaomi/ukePkg/Library/MemoryMapLib/MemoryMapLib.c b/Platforms/Xiaomi/ukePkg/Library/MemoryMapLib/MemoryMapLib.c
+          index 156d92f..57dfc0b 100644
+          --- a/Platforms/Xiaomi/ukePkg/Library/MemoryMapLib/MemoryMapLib.c
+          +++ b/Platforms/Xiaomi/ukePkg/Library/MemoryMapLib/MemoryMapLib.c
+          @@ -134,4 +134,6 @@ STATIC EFI_MEMORY_REGION_DESCRIPTOR gMemoryDescriptor[] = {
+             // never see or allocate from it; UkeBootMemoryDxe registers it via gDS->AddMemorySpace() on 12 GB SKUs.
+             {"DRAM bank high 12G 0xA00000000", 0xA00000000, 0x100000000, NoHob, MEM_RES, UNCACHEABLE, Reserv, WRITE_BACK_XN},
+          +  // Optional fourth high bank. Only live DT ranges may become system RAM.
+          +  {"DRAM bank high 16G", 0xB00000000, 0x100000000, NoHob, MEM_RES, UNCACHEABLE, Reserv, WRITE_BACK_XN},
+             {"IMEM Base", 0x14680000, 0x0002A000, NoHob, MMAP_IO, INITIALIZED, Conv, NS_DEVICE},
+             {"IMEM Cookie Base", 0x146AA000, 0x00016000, AddDev, MMAP_IO, INITIALIZED, Conv, NS_DEVICE},
+          UEFI_PATCH
 
       - name: Restore cached uke UEFI DXE binaries
         id: uefi-bins-cache
