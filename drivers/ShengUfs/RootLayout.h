@@ -70,7 +70,7 @@ static bool rootEntryUsed (const uint8_t *entry)
   return used != 0;
 }
 
-// Find the partition named "userdata" in LUN 0's primary GPT (4096-byte sectors), then read the
+// Find the partition named "macos" in LUN 0's primary GPT (4096-byte sectors), then read the
 // manifest at its first block. Read-only. Returns false only if the GPT itself is unusable.
 static bool findRootLayout (RootLayout *layout, const char **why)
 {
@@ -119,7 +119,7 @@ static bool findRootLayout (RootLayout *layout, const char **why)
     *why = "GPT entries CRC";
     return false;
   }
-  static const char wanted[] = "userdata";
+  static const char wanted[] = "macos";
   bool found = false;
   for (uint32_t index = 0; index < count; index++) {
     const uint8_t *entry = gScratch + index * 128;
@@ -145,16 +145,21 @@ static bool findRootLayout (RootLayout *layout, const char **why)
     }
     if (match) {
       if (found) {
-        *why = "duplicate userdata partition";
+        *why = "duplicate macos partition";
         return false;
       }
-      layout->userdataFirst = le64 (entry + 32);
+      // Only this tablet's planned 128 GiB partition. No Android fallback.
+      if (index != 34 || entryFirst != 28395264ULL || entryLast != 61949695ULL) {
+        *why = "unexpected macos extent";
+        return false;
+      }
+      layout->userdataFirst = entryFirst;
       layout->userdataLast = le64 (entry + 40);
       found = true;
     }
   }
   if (!found || layout->userdataLast < layout->userdataFirst) {
-    *why = "no userdata partition";
+    *why = "no macos partition";
     return false;
   }
   gRootDiagnostic.first = layout->userdataFirst;
@@ -162,7 +167,7 @@ static bool findRootLayout (RootLayout *layout, const char **why)
   gRootDiagnostic.stage = "root manifest";
   // First block of the partition: manifest if the root image was flashed, ext4 otherwise.
   if (hostRead4k (0, layout->userdataFirst, 1, gScratch) != kIOReturnSuccess) {
-    *why = "userdata first block read";
+    *why = "macos first block read";
     return false;
   }
   layout->magic0 = le32 (gScratch);
