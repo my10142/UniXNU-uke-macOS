@@ -78,7 +78,19 @@ jobs:
         run: |
           set -x
           packages=(bison flex glslang)
-          command -v llvm-objcopy >/dev/null 2>&1 || packages+=(llvm)
+          llvm_bin=""
+          if command -v llvm-objcopy >/dev/null 2>&1; then
+            llvm_bin="$(dirname "$(command -v llvm-objcopy)")"
+          else
+            for candidate in /usr/local/opt/llvm/bin /usr/local/opt/llvm@21/bin /usr/local/opt/llvm@20/bin /opt/homebrew/opt/llvm/bin /opt/homebrew/opt/llvm@21/bin /opt/homebrew/opt/llvm@20/bin; do
+              if [ -x "$candidate/llvm-objcopy" ]; then llvm_bin="$candidate"; break; fi
+            done
+          fi
+          if [ -n "$llvm_bin" ]; then
+            echo "$llvm_bin" >> "$GITHUB_PATH"
+          else
+            packages+=(llvm)
+          fi
           command -v ninja >/dev/null 2>&1 || packages+=(ninja)
           for attempt in 1 2 3; do
             if brew install "${packages[@]}"; then break; fi
